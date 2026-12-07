@@ -427,3 +427,32 @@ def test_real_sdk_excludes_credentials_in_each_source_shape(plugin, monkeypatch,
             assert prop["type"] == "string" and prop["description"] == "Credential input"
     finally:
         client.shutdown()
+
+
+def test_full_capture_records_exact_openrouter_usage_cost(plugin):
+    """Exact OpenRouter response.usage.cost populates cost_details['total'] and scales breakdown."""
+    _, client, hooks = plugin
+    kwargs = {
+        **attempt_kwargs(),
+        "model": "openai/gpt-6-luna",
+        "provider": "openrouter",
+        "base_url": "https://openrouter.ai/api/v1",
+        "api_mode": "chat_completions",
+    }
+    hooks["pre_api_attempt"](request={"messages": [{"role": "user", "content": "hi"}]}, **kwargs)
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="hello"))],
+        usage=SimpleNamespace(
+            prompt_tokens=100_000,
+            completion_tokens=1_000,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=80_000),
+            cost=0.00425,
+        ),
+    )
+    hooks["post_api_attempt"](response=response, error=None, duration=0.4, **kwargs)
+    generation = client.roots[0].children[0]
+    cd = generation.updates[-1]["cost_details"]
+    assert cd["total"] == pytest.approx(0.00425)
+    component_sum = sum(v for k, v in cd.items() if k != "total")
+    if component_sum > 0:
+        assert component_sum == pytest.approx(0.00425)

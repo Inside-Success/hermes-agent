@@ -36,6 +36,7 @@ class CanonicalUsage:
     reasoning_tokens: int = 0
     request_count: int = 1
     raw_usage: Optional[dict[str, Any]] = None
+    provider_cost_usd: Optional[Decimal] = None
 
     @property
     def prompt_tokens(self) -> int:
@@ -51,9 +52,16 @@ class CanonicalUsage:
         ``raw_usage`` is dropped on the sum — it describes a single API
         response and cannot be meaningfully merged. ``request_count`` adds so
         callers can see how many underlying API calls a combined figure covers.
+        ``provider_cost_usd`` sums only when both sides carry a provider cost,
+        so a partial figure is never mistaken for a complete billed total.
         """
         if not isinstance(other, CanonicalUsage):
             return NotImplemented
+        combined_provider_cost = (
+            self.provider_cost_usd + other.provider_cost_usd
+            if self.provider_cost_usd is not None and other.provider_cost_usd is not None
+            else None
+        )
         return CanonicalUsage(
             input_tokens=self.input_tokens + other.input_tokens,
             output_tokens=self.output_tokens + other.output_tokens,
@@ -62,6 +70,7 @@ class CanonicalUsage:
             reasoning_tokens=self.reasoning_tokens + other.reasoning_tokens,
             request_count=self.request_count + other.request_count,
             raw_usage=None,
+            provider_cost_usd=combined_provider_cost,
         )
 
 
@@ -103,6 +112,83 @@ _UTC_NOW = lambda: datetime.now(timezone.utc)
 # Official docs snapshot entries. Models whose published pricing and cache
 # semantics are stable enough to encode exactly.
 _OFFICIAL_DOCS_PRICING: Dict[tuple[str, str], PricingEntry] = {
+    # ── OpenAI GPT-6 series (Luna/Sol/Terra/Astra) ───────────────────────
+    # Snapshot verified against OpenRouter /api/v1/models on 2026-12-06.
+    # Base tier (<272k prompt tokens); OpenRouter responses also carry exact
+    # billed ``usage.cost`` (including long-context tiers and web search) which
+    # takes precedence in estimate_usage_cost().
+    (
+        "openai",
+        "gpt-6-luna",
+    ): PricingEntry(
+        input_cost_per_million=Decimal("0.10"),
+        output_cost_per_million=Decimal("0.50"),
+        cache_read_cost_per_million=Decimal("0.01"),
+        cache_write_cost_per_million=Decimal("0.125"),
+        source="official_docs_snapshot",
+        source_url="https://openrouter.ai/openai/gpt-6-luna",
+        pricing_version="openai-gpt-6-2026-12",
+    ),
+    (
+        "openai",
+        "gpt-6-sol",
+    ): PricingEntry(
+        input_cost_per_million=Decimal("2.00"),
+        output_cost_per_million=Decimal("10.00"),
+        cache_read_cost_per_million=Decimal("0.20"),
+        cache_write_cost_per_million=Decimal("2.50"),
+        source="official_docs_snapshot",
+        source_url="https://openrouter.ai/openai/gpt-6-sol",
+        pricing_version="openai-gpt-6-2026-12",
+    ),
+    (
+        "openai",
+        "gpt-6.1-terra",
+    ): PricingEntry(
+        input_cost_per_million=Decimal("1.00"),
+        output_cost_per_million=Decimal("5.00"),
+        cache_read_cost_per_million=Decimal("0.05"),
+        cache_write_cost_per_million=Decimal("1.25"),
+        source="official_docs_snapshot",
+        source_url="https://openrouter.ai/openai/gpt-6.1-terra",
+        pricing_version="openai-gpt-6-2026-12",
+    ),
+    (
+        "openai",
+        "gpt-6.1-sol",
+    ): PricingEntry(
+        input_cost_per_million=Decimal("2.00"),
+        output_cost_per_million=Decimal("10.00"),
+        cache_read_cost_per_million=Decimal("0.10"),
+        cache_write_cost_per_million=Decimal("2.50"),
+        source="official_docs_snapshot",
+        source_url="https://openrouter.ai/openai/gpt-6.1-sol",
+        pricing_version="openai-gpt-6-2026-12",
+    ),
+    (
+        "openai",
+        "gpt-6.2-sol",
+    ): PricingEntry(
+        input_cost_per_million=Decimal("2.00"),
+        output_cost_per_million=Decimal("10.00"),
+        cache_read_cost_per_million=Decimal("0.10"),
+        cache_write_cost_per_million=Decimal("2.50"),
+        source="official_docs_snapshot",
+        source_url="https://openrouter.ai/openai/gpt-6.2-sol",
+        pricing_version="openai-gpt-6-2026-12",
+    ),
+    (
+        "openai",
+        "gpt-6.2-astra",
+    ): PricingEntry(
+        input_cost_per_million=Decimal("8.00"),
+        output_cost_per_million=Decimal("40.00"),
+        cache_read_cost_per_million=Decimal("0.40"),
+        cache_write_cost_per_million=Decimal("10.00"),
+        source="official_docs_snapshot",
+        source_url="https://openrouter.ai/openai/gpt-6.2-astra",
+        pricing_version="openai-gpt-6-2026-12",
+    ),
     # ── OpenAI GPT-5.6 series (Sol/Terra/Luna) ───────────────────────────
     # Announced in limited preview 2026-06-26; GA 2026-07-09 at the same
     # rates (Sol $5/$30, Terra $2.50/$15, Luna $1/$6 per 1M in/out). Cache
@@ -869,14 +955,52 @@ _OFFICIAL_DOCS_PRICING: Dict[tuple[str, str], PricingEntry] = {
     ),
 }
 
-# GPT-5.6 "-pro" high-effort variants bill at the same per-token rates as
-# their base tiers (more tokens per task, not a higher rate). Alias them
-# onto the base entries so the snapshot stays single-source.
-for _base_56 in ("gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"):
-    _OFFICIAL_DOCS_PRICING[("openai", f"{_base_56}-pro")] = _OFFICIAL_DOCS_PRICING[
-        ("openai", _base_56)
+# GPT-5.6 and GPT-6 "-pro" high-effort variants bill at the same per-token
+# rates as their base tiers (more tokens per task, not a higher rate). Alias
+# them onto the base entries so the snapshot stays single-source.
+for _base_pro in (
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+    "gpt-6-luna",
+    "gpt-6-sol",
+    "gpt-6.1-terra",
+    "gpt-6.1-sol",
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
+):
+    _OFFICIAL_DOCS_PRICING[("openai", f"{_base_pro}-pro")] = _OFFICIAL_DOCS_PRICING[
+        ("openai", _base_pro)
     ]
-del _base_56
+del _base_pro
+
+
+def _extract_provider_cost_usd(response_usage: Any) -> Optional[Decimal]:
+    """Return a finite, non-negative provider-billed USD cost when present.
+
+    OpenRouter reports exact billed spend on ``response.usage.cost`` (including
+    long-context tiers, prompt-cache rates, and web-search fees). Depending on
+    the SDK/adapter shape, that field can appear as an attribute, inside
+    Pydantic's ``model_extra``, or as a dict key. Booleans, NaN/Inf, and
+    negative values are rejected so malformed data never corrupts accounting.
+    """
+    if response_usage is None:
+        return None
+    raw: Any = None
+    if isinstance(response_usage, dict):
+        raw = response_usage.get("cost")
+    else:
+        raw = getattr(response_usage, "cost", None)
+        if raw is None:
+            extra = getattr(response_usage, "model_extra", None)
+            if isinstance(extra, dict):
+                raw = extra.get("cost")
+    if raw is None or isinstance(raw, bool):
+        return None
+    dec = _to_decimal(raw)
+    if dec is None or not dec.is_finite() or dec < _ZERO:
+        return None
+    return dec
 
 
 def _to_decimal(value: Any) -> Optional[Decimal]:
@@ -1091,7 +1215,21 @@ def get_pricing_entry(
             pricing_version="included-route",
         )
     if route.provider == "openrouter":
-        return _openrouter_pricing_entry(route)
+        entry = _openrouter_pricing_entry(route)
+        if entry:
+            return entry
+        # Offline/cache-miss fallback: check official docs snapshot by vendor/model
+        # (e.g. "openai/gpt-6-luna" -> ("openai", "gpt-6-luna")).
+        if "/" in route.model:
+            vendor, bare = route.model.split("/", 1)
+            fallback_route = BillingRoute(
+                provider=vendor.strip().lower(),
+                model=bare.strip(),
+                base_url=route.base_url,
+                billing_mode="official_docs_snapshot",
+            )
+            return _lookup_official_docs_pricing(fallback_route)
+        return None
     if route.base_url:
         entry = _pricing_entry_from_metadata(
             fetch_endpoint_model_metadata(route.base_url, api_key=api_key or ""),
@@ -1190,12 +1328,14 @@ def normalize_usage(
                 getattr(completion_details, "reasoning_tokens", 0)
             )
 
+    provider_cost_usd = _extract_provider_cost_usd(response_usage)
     return CanonicalUsage(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         cache_read_tokens=cache_read_tokens,
         cache_write_tokens=cache_write_tokens,
         reasoning_tokens=reasoning_tokens,
+        provider_cost_usd=provider_cost_usd,
     )
 
 
@@ -1215,6 +1355,18 @@ def estimate_usage_cost(
             source="none",
             label="included",
             pricing_version="included-route",
+        )
+
+    if usage.provider_cost_usd is not None:
+        exact = usage.provider_cost_usd
+        label = f"${exact:.4f}" if exact < Decimal("0.01") else f"${exact:.2f}"
+        return CostResult(
+            amount_usd=exact,
+            status="actual",
+            source="provider_cost_api",
+            label=label,
+            fetched_at=_UTC_NOW(),
+            pricing_version="provider-usage-cost",
         )
 
     entry = get_pricing_entry(model_name, provider=provider, base_url=base_url, api_key=api_key)

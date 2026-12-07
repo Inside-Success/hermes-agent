@@ -636,3 +636,59 @@ def test_deepseek_v4_flash_estimate_usage_cost():
     assert result.amount_usd is not None
     # 1M input × $0.14/M + 500K output × $0.28/M = $0.14 + $0.14 = $0.28
     assert float(result.amount_usd) == 0.28
+
+
+def test_normalize_usage_extracts_openrouter_exact_cost():
+    """OpenRouter returns exact billed cost on response.usage.cost (attr, model_extra, or dict)."""
+    from decimal import Decimal
+
+    u_attr = SimpleNamespace(prompt_tokens=1000, completion_tokens=200, cost=0.00050616)
+    norm_attr = normalize_usage(u_attr, provider="openrouter", api_mode="chat_completions")
+    assert norm_attr.provider_cost_usd == Decimal("0.00050616")
+
+    u_extra = SimpleNamespace(prompt_tokens=1000, completion_tokens=200, model_extra={"cost": 0.0123})
+    norm_extra = normalize_usage(u_extra, provider="openrouter", api_mode="chat_completions")
+    assert norm_extra.provider_cost_usd == Decimal("0.0123")
+
+    # Zero is valid (free/credited); bool, negative, NaN/Inf are rejected.
+    u_zero = SimpleNamespace(prompt_tokens=100, completion_tokens=10, cost=0.0)
+    assert normalize_usage(u_zero, provider="openrouter").provider_cost_usd == Decimal("0.0")
+    for bad in (True, -0.01, float("nan"), float("inf"), "not-a-number"):
+        u_bad = SimpleNamespace(prompt_tokens=100, completion_tokens=10, cost=bad)
+        assert normalize_usage(u_bad, provider="openrouter").provider_cost_usd is None
+
+
+def test_estimate_usage_cost_prefers_exact_provider_cost():
+    from decimal import Decimal
+
+    usage = CanonicalUsage(
+        input_tokens=5000,
+        output_tokens=1000,
+        provider_cost_usd=Decimal("0.004215"),
+    )
+    result = estimate_usage_cost(
+        "openai/gpt-6-luna",
+        usage,
+        provider="openrouter",
+        base_url="https://openrouter.ai/api/v1",
+    )
+    assert result.status == "actual"
+    assert result.source == "provider_cost_api"
+    assert result.amount_usd == Decimal("0.004215")
+
+
+def test_gpt6_family_official_fallback_pricing():
+    for model_id, exp_in, exp_out in (
+        ("gpt-6-luna", 0.10, 0.50),
+        ("gpt-6-luna-pro", 0.10, 0.50),
+        ("gpt-6.1-terra", 1.00, 5.00),
+        ("gpt-6.1-sol", 2.00, 10.00),
+        ("gpt-6.2-sol", 2.00, 10.00),
+        ("gpt-6.2-astra", 8.00, 40.00),
+    ):
+        entry = get_pricing_entry(model_id, provider="openai")
+        assert entry is not None, model_id
+        assert float(entry.input_cost_per_million) == exp_in
+        assert float(entry.output_cost_per_million) == exp_out
+        assert entry.cache_read_cost_per_million is not None
+        assert entry.cache_write_cost_per_million is not None
