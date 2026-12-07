@@ -3142,13 +3142,21 @@ def run_conversation(
                             agent.session_estimated_cost_usd += float(_moa_ref_cost)
                         except (TypeError, ValueError):  # pragma: no cover - defensive
                             pass
+                    _downgraded_actual = _clear_actual_cost and cost_result.status == "actual"
                     _effective_cost_status = (
-                        "estimated"
-                        if _clear_actual_cost and cost_result.status == "actual"
-                        else cost_result.status
+                        "estimated" if _downgraded_actual else cost_result.status
                     )
+                    if _downgraded_actual:
+                        prev_source = getattr(agent, "session_cost_source", None)
+                        _effective_cost_source = (
+                            prev_source
+                            if prev_source and prev_source != "provider_cost_api"
+                            else "pricing_table"
+                        )
+                    else:
+                        _effective_cost_source = cost_result.source
                     agent.session_cost_status = _effective_cost_status
-                    agent.session_cost_source = cost_result.source
+                    agent.session_cost_source = _effective_cost_source
 
                     # Persist token counts to session DB for /insights.
                     # Do this for every platform with a session_id so non-CLI
@@ -3190,7 +3198,7 @@ def run_conversation(
                                 actual_cost_usd=_actual_cost_delta,
                                 clear_actual_cost=_clear_actual_cost,
                                 cost_status=_effective_cost_status,
-                                cost_source=cost_result.source,
+                                cost_source=_effective_cost_source,
                                 billing_provider=agent.provider,
                                 billing_base_url=agent.base_url,
                                 billing_mode="subscription_included"

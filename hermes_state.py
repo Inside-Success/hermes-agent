@@ -5034,8 +5034,14 @@ class SessionDB:
                        WHEN ? IS NULL THEN actual_cost_usd
                        ELSE ?
                    END,
-                   cost_status = COALESCE(?, cost_status),
-                   cost_source = COALESCE(?, cost_source),
+                   cost_status = CASE
+                       WHEN ? THEN COALESCE(NULLIF(?, 'actual'), NULLIF(cost_status, 'actual'), 'estimated')
+                       ELSE COALESCE(?, cost_status)
+                   END,
+                   cost_source = CASE
+                       WHEN ? THEN COALESCE(NULLIF(?, 'provider_cost_api'), NULLIF(cost_source, 'provider_cost_api'), 'pricing_table')
+                       ELSE COALESCE(?, cost_source)
+                   END,
                    pricing_version = COALESCE(?, pricing_version),
                    billing_provider = COALESCE(billing_provider, ?),
                    billing_base_url = COALESCE(billing_base_url, ?),
@@ -5058,15 +5064,15 @@ class SessionDB:
                        ELSE COALESCE(actual_cost_usd, 0) + ?
                    END,
                    cost_status = CASE
-                       WHEN ? THEN COALESCE(?, cost_status)
+                       WHEN ? THEN COALESCE(NULLIF(?, 'actual'), NULLIF(cost_status, 'actual'), 'estimated')
                        WHEN COALESCE(api_call_count, 0) > 0 AND actual_cost_usd IS NULL AND ? = 'actual'
-                           THEN COALESCE(cost_status, 'estimated')
+                           THEN COALESCE(NULLIF(cost_status, 'actual'), 'estimated')
                        ELSE COALESCE(?, cost_status)
                    END,
                    cost_source = CASE
-                       WHEN ? THEN COALESCE(?, cost_source)
+                       WHEN ? THEN COALESCE(NULLIF(?, 'provider_cost_api'), NULLIF(cost_source, 'provider_cost_api'), 'pricing_table')
                        WHEN COALESCE(api_call_count, 0) > 0 AND actual_cost_usd IS NULL AND ? = 'actual'
-                           THEN COALESCE(cost_source, 'pricing_table')
+                           THEN COALESCE(NULLIF(cost_source, 'provider_cost_api'), 'pricing_table')
                        ELSE COALESCE(?, cost_source)
                    END,
                    pricing_version = COALESCE(?, pricing_version),
@@ -5093,7 +5099,11 @@ class SessionDB:
                 clear_flag,
                 actual_cost_usd,
                 actual_cost_usd,
+                clear_flag,
                 cost_status,
+                cost_status,
+                clear_flag,
+                cost_source,
                 cost_source,
                 pricing_version,
                 billing_provider if has_accounted_usage else None,
@@ -5151,12 +5161,14 @@ class SessionDB:
 
         def _do(conn):
             row = conn.execute(
-                "SELECT model, billing_provider, api_call_count FROM sessions WHERE id = ?",
+                "SELECT model, billing_provider, api_call_count, actual_cost_usd "
+                "FROM sessions WHERE id = ?",
                 (session_id,),
             ).fetchone()
             existing_model = row["model"] if row is not None else None
             existing_provider = row["billing_provider"] if row is not None else None
             existing_api_calls = int((row["api_call_count"] if row is not None else 0) or 0)
+            existing_actual_cost = row["actual_cost_usd"] if row is not None else None
 
             # Session creation records the requested primary route before any API
             # call. If it fails and fallback succeeds, the first accounted usage
@@ -5178,6 +5190,35 @@ class SessionDB:
                     (model, billing_provider, billing_base_url, billing_mode, session_id),
                 )
             conn.execute(sql, params)
+            reject_actual = bool(
+                clear_actual_cost
+                or (
+                    (not absolute)
+                    and existing_api_calls > 0
+                    and existing_actual_cost is None
+                    and (actual_cost_usd is not None or cost_status == "actual")
+                )
+            )
+            mu_actual_cost = actual_cost_usd
+            mu_cost_status = cost_status
+            mu_cost_source = cost_source
+            if reject_actual:
+                post_row = conn.execute(
+                    "SELECT cost_status, cost_source FROM sessions WHERE id = ?",
+                    (session_id,),
+                ).fetchone()
+                mu_actual_cost = None
+                if post_row is not None:
+                    mu_cost_status = post_row["cost_status"]
+                    mu_cost_source = post_row["cost_source"]
+                conn.execute(
+                    """UPDATE session_model_usage
+                       SET actual_cost_usd = 0.0,
+                           cost_status = COALESCE(?, cost_status),
+                           cost_source = COALESCE(?, cost_source)
+                       WHERE session_id = ? AND task = ''""",
+                    (mu_cost_status, mu_cost_source, session_id),
+                )
             if record_model_usage:
                 self._record_model_usage(
                     conn,
@@ -5192,9 +5233,9 @@ class SessionDB:
                     cache_write_tokens=cache_write_tokens,
                     reasoning_tokens=reasoning_tokens,
                     estimated_cost_usd=estimated_cost_usd,
-                    actual_cost_usd=actual_cost_usd,
-                    cost_status=cost_status,
-                    cost_source=cost_source,
+                    actual_cost_usd=mu_actual_cost,
+                    cost_status=mu_cost_status,
+                    cost_source=mu_cost_source,
                     api_call_count=api_call_count,
                 )
         self._execute_write(_do)
