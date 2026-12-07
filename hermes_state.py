@@ -5063,7 +5063,12 @@ class SessionDB:
                            THEN COALESCE(cost_status, 'estimated')
                        ELSE COALESCE(?, cost_status)
                    END,
-                   cost_source = COALESCE(?, cost_source),
+                   cost_source = CASE
+                       WHEN ? THEN COALESCE(?, cost_source)
+                       WHEN COALESCE(api_call_count, 0) > 0 AND actual_cost_usd IS NULL AND ? = 'actual'
+                           THEN COALESCE(cost_source, 'pricing_table')
+                       ELSE COALESCE(?, cost_source)
+                   END,
                    pricing_version = COALESCE(?, pricing_version),
                    billing_provider = COALESCE(billing_provider, ?),
                    billing_base_url = COALESCE(billing_base_url, ?),
@@ -5112,6 +5117,9 @@ class SessionDB:
                 clear_flag,
                 cost_status,
                 cost_status,
+                cost_status,
+                clear_flag,
+                cost_source,
                 cost_status,
                 cost_source,
                 pricing_version,

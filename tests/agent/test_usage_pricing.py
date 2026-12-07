@@ -808,7 +808,7 @@ def test_session_db_actual_cost_persistence_and_mixed_session_clears_partial(tmp
             api_call_count=1,
         )
         row_e2a = db._conn.execute(
-            "SELECT estimated_cost_usd, actual_cost_usd, cost_status, "
+            "SELECT estimated_cost_usd, actual_cost_usd, cost_status, cost_source, "
             "COALESCE(actual_cost_usd, estimated_cost_usd) AS effective_cost "
             "FROM sessions WHERE id = ?",
             ("sess-mixed-e2a",),
@@ -816,5 +816,66 @@ def test_session_db_actual_cost_persistence_and_mixed_session_clears_partial(tmp
         assert row_e2a["actual_cost_usd"] is None
         assert abs(row_e2a["effective_cost"] - 0.07) < 1e-12
         assert row_e2a["cost_status"] == "estimated"
+        assert row_e2a["cost_source"] == "official_docs_snapshot"
+    finally:
+        db.close()
+
+
+def test_codex_runtime_record_usage_clears_prior_actual_cost_on_mixed_session(tmp_path):
+    from agent.codex_runtime import _record_codex_app_server_usage
+    from hermes_state import SessionDB
+
+    db = SessionDB(db_path=tmp_path / "state.db")
+    try:
+        db.update_token_counts(
+            "sess-codex-switch",
+            input_tokens=100,
+            output_tokens=20,
+            estimated_cost_usd=0.02,
+            actual_cost_usd=0.02,
+            cost_status="actual",
+            cost_source="provider_cost_api",
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=1,
+        )
+        agent = SimpleNamespace(
+            model="gpt-5.4",
+            provider="openai-codex",
+            base_url="https://api.openai.com/v1",
+            api_key="",
+            session_prompt_tokens=100,
+            session_completion_tokens=20,
+            session_total_tokens=120,
+            session_input_tokens=100,
+            session_output_tokens=20,
+            session_cache_read_tokens=0,
+            session_cache_write_tokens=0,
+            session_reasoning_tokens=0,
+            session_api_calls=1,
+            session_estimated_cost_usd=0.02,
+            session_actual_cost_usd=0.02,
+            _session_has_non_actual_cost=False,
+            session_cost_status="actual",
+            session_cost_source="provider_cost_api",
+            _session_db=db,
+            session_id="sess-codex-switch",
+            _session_db_created=True,
+        )
+        turn = SimpleNamespace(
+            token_usage_last={
+                "inputTokens": 200,
+                "outputTokens": 50,
+                "cachedInputTokens": 0,
+            }
+        )
+        _record_codex_app_server_usage(agent, turn)
+        assert agent.session_actual_cost_usd is None
+        assert agent._session_has_non_actual_cost is True
+        row = db._conn.execute(
+            "SELECT actual_cost_usd, cost_status FROM sessions WHERE id = ?",
+            ("sess-codex-switch",),
+        ).fetchone()
+        assert row["actual_cost_usd"] is None
     finally:
         db.close()

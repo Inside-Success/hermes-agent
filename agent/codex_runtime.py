@@ -70,6 +70,8 @@ def _record_codex_app_server_usage(agent, turn) -> dict[str, Any]:
             # Consume the marker so a later unrelated reading is not charged to
             # it and preflight deferral cannot stay latched indefinitely.
             compressor.update_from_response({})
+        agent._session_has_non_actual_cost = True
+        agent.session_actual_cost_usd = None
         if agent._session_db and agent.session_id:
             try:
                 if not agent._session_db_created:
@@ -77,6 +79,7 @@ def _record_codex_app_server_usage(agent, turn) -> dict[str, Any]:
                 agent._session_db.update_token_counts(
                     agent.session_id,
                     model=agent.model,
+                    clear_actual_cost=True,
                     billing_provider=agent.provider,
                     billing_base_url=agent.base_url,
                     billing_mode="subscription_included",
@@ -147,6 +150,10 @@ def _record_codex_app_server_usage(agent, turn) -> dict[str, Any]:
     )
     if cost_result.amount_usd is not None:
         agent.session_estimated_cost_usd += float(cost_result.amount_usd)
+    is_actual = cost_result.status == "actual" and cost_result.amount_usd is not None
+    if not is_actual:
+        agent._session_has_non_actual_cost = True
+        agent.session_actual_cost_usd = None
     agent.session_cost_status = cost_result.status
     agent.session_cost_source = cost_result.source
 
@@ -163,6 +170,8 @@ def _record_codex_app_server_usage(agent, turn) -> dict[str, Any]:
                 reasoning_tokens=canonical_usage.reasoning_tokens,
                 estimated_cost_usd=float(cost_result.amount_usd)
                 if cost_result.amount_usd is not None else None,
+                actual_cost_usd=float(cost_result.amount_usd) if is_actual else None,
+                clear_actual_cost=not is_actual,
                 cost_status=cost_result.status,
                 cost_source=cost_result.source,
                 billing_provider=agent.provider,
