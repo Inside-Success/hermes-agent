@@ -879,3 +879,193 @@ def test_codex_runtime_record_usage_clears_prior_actual_cost_on_mixed_session(tm
         assert row["actual_cost_usd"] is None
     finally:
         db.close()
+
+
+def test_mixed_session_clears_cost_source_and_session_model_usage(tmp_path):
+    from hermes_state import SessionDB
+
+    db = SessionDB(db_path=tmp_path / "state.db")
+    try:
+        # Case 1: estimated -> actual with clear_actual_cost=True and raw provider_cost_api
+        # must preserve non-actual cost_source and leave session_model_usage.actual_cost_usd at 0.0.
+        db.update_token_counts(
+            "sess-inproc-e2a",
+            input_tokens=500,
+            output_tokens=100,
+            estimated_cost_usd=0.05,
+            actual_cost_usd=None,
+            clear_actual_cost=True,
+            cost_status="estimated",
+            cost_source="official_docs_snapshot",
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=1,
+        )
+        db.update_token_counts(
+            "sess-inproc-e2a",
+            input_tokens=100,
+            output_tokens=20,
+            estimated_cost_usd=0.02,
+            actual_cost_usd=None,
+            clear_actual_cost=True,
+            cost_status="estimated",
+            cost_source="provider_cost_api",
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=1,
+        )
+        row = db._conn.execute(
+            "SELECT actual_cost_usd, cost_status, cost_source FROM sessions WHERE id = ?",
+            ("sess-inproc-e2a",),
+        ).fetchone()
+        assert row["actual_cost_usd"] is None
+        assert row["cost_status"] == "estimated"
+        assert row["cost_source"] == "official_docs_snapshot"
+        mu = db._conn.execute(
+            "SELECT actual_cost_usd, cost_status, cost_source FROM session_model_usage "
+            "WHERE session_id = ? AND task = ''",
+            ("sess-inproc-e2a",),
+        ).fetchone()
+        assert mu["actual_cost_usd"] == 0.0
+        assert mu["cost_status"] == "estimated"
+        assert mu["cost_source"] == "official_docs_snapshot"
+
+        # Case 2: actual -> estimated must zero prior session_model_usage.actual_cost_usd
+        # so /insights never aggregates partial actual spend.
+        db.update_token_counts(
+            "sess-actual-then-est",
+            input_tokens=100,
+            output_tokens=20,
+            estimated_cost_usd=0.02,
+            actual_cost_usd=0.02,
+            cost_status="actual",
+            cost_source="provider_cost_api",
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=1,
+        )
+        db.update_token_counts(
+            "sess-actual-then-est",
+            input_tokens=300,
+            output_tokens=60,
+            estimated_cost_usd=0.04,
+            actual_cost_usd=None,
+            clear_actual_cost=True,
+            cost_status="estimated",
+            cost_source="official_docs_snapshot",
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=1,
+        )
+        mu2 = db._conn.execute(
+            "SELECT actual_cost_usd, cost_status, cost_source FROM session_model_usage "
+            "WHERE session_id = ? AND task = ''",
+            ("sess-actual-then-est",),
+        ).fetchone()
+        assert mu2["actual_cost_usd"] == 0.0
+        assert mu2["cost_status"] == "estimated"
+        assert mu2["cost_source"] == "official_docs_snapshot"
+
+        # Case 3: absolute=True with clear_actual_cost=True cannot leave cost_status='actual'
+        # or cost_source='provider_cost_api' or stale session_model_usage.actual_cost_usd.
+        db.update_token_counts(
+            "sess-abs-clear",
+            input_tokens=100,
+            output_tokens=20,
+            estimated_cost_usd=0.02,
+            actual_cost_usd=0.02,
+            cost_status="actual",
+            cost_source="provider_cost_api",
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=1,
+        )
+        db.update_token_counts(
+            "sess-abs-clear",
+            input_tokens=400,
+            output_tokens=80,
+            estimated_cost_usd=0.06,
+            actual_cost_usd=None,
+            clear_actual_cost=True,
+            cost_status=None,
+            cost_source=None,
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=2,
+            absolute=True,
+        )
+        row_abs = db._conn.execute(
+            "SELECT actual_cost_usd, cost_status, cost_source FROM sessions WHERE id = ?",
+            ("sess-abs-clear",),
+        ).fetchone()
+        assert row_abs["actual_cost_usd"] is None
+        assert row_abs["cost_status"] == "estimated"
+        assert row_abs["cost_source"] == "pricing_table"
+        mu_abs = db._conn.execute(
+            "SELECT actual_cost_usd, cost_status, cost_source FROM session_model_usage "
+            "WHERE session_id = ? AND task = ''",
+            ("sess-abs-clear",),
+        ).fetchone()
+        assert mu_abs["actual_cost_usd"] == 0.0
+        assert mu_abs["cost_status"] == "estimated"
+        assert mu_abs["cost_source"] == "pricing_table"
+    finally:
+        db.close()
+
+
+def test_codex_runtime_empty_usage_sets_included_and_clears_model_usage(tmp_path):
+    from agent.codex_runtime import _record_codex_app_server_usage
+    from hermes_state import SessionDB
+
+    db = SessionDB(db_path=tmp_path / "state.db")
+    try:
+        db.update_token_counts(
+            "sess-codex-empty",
+            input_tokens=100,
+            output_tokens=20,
+            estimated_cost_usd=0.02,
+            actual_cost_usd=0.02,
+            cost_status="actual",
+            cost_source="provider_cost_api",
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=1,
+        )
+        agent = SimpleNamespace(
+            model="gpt-5.4",
+            provider="openai-codex",
+            base_url="https://api.openai.com/v1",
+            api_key="",
+            session_api_calls=1,
+            session_estimated_cost_usd=0.02,
+            session_actual_cost_usd=0.02,
+            _session_has_non_actual_cost=False,
+            session_cost_status="actual",
+            session_cost_source="provider_cost_api",
+            _session_db=db,
+            session_id="sess-codex-empty",
+            _session_db_created=True,
+        )
+        _record_codex_app_server_usage(agent, SimpleNamespace(token_usage_last={}))
+        assert agent.session_actual_cost_usd is None
+        assert agent.session_cost_status == "included"
+        assert agent.session_cost_source == "subscription_included"
+        row = db._conn.execute(
+            "SELECT actual_cost_usd, cost_status, cost_source FROM sessions WHERE id = ?",
+            ("sess-codex-empty",),
+        ).fetchone()
+        assert row["actual_cost_usd"] is None
+        assert row["cost_status"] == "included"
+        assert row["cost_source"] == "subscription_included"
+        mu_rows = db._conn.execute(
+            "SELECT actual_cost_usd, cost_status, cost_source FROM session_model_usage "
+            "WHERE session_id = ? AND task = ''",
+            ("sess-codex-empty",),
+        ).fetchall()
+        assert mu_rows
+        for mu in mu_rows:
+            assert mu["actual_cost_usd"] == 0.0
+            assert mu["cost_status"] == "included"
+            assert mu["cost_source"] == "subscription_included"
+    finally:
+        db.close()

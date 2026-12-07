@@ -72,6 +72,8 @@ def _record_codex_app_server_usage(agent, turn) -> dict[str, Any]:
             compressor.update_from_response({})
         agent._session_has_non_actual_cost = True
         agent.session_actual_cost_usd = None
+        agent.session_cost_status = "included"
+        agent.session_cost_source = "subscription_included"
         if agent._session_db and agent.session_id:
             try:
                 if not agent._session_db_created:
@@ -80,6 +82,8 @@ def _record_codex_app_server_usage(agent, turn) -> dict[str, Any]:
                     agent.session_id,
                     model=agent.model,
                     clear_actual_cost=True,
+                    cost_status="included",
+                    cost_source="subscription_included",
                     billing_provider=agent.provider,
                     billing_base_url=agent.base_url,
                     billing_mode="subscription_included",
