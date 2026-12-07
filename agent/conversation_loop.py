@@ -3114,6 +3114,13 @@ def run_conversation(
                     )
                     if cost_result.amount_usd is not None:
                         agent.session_estimated_cost_usd += float(cost_result.amount_usd)
+                    _actual_cost_delta: Optional[float] = None
+                    if cost_result.status == "actual" and cost_result.amount_usd is not None:
+                        _actual_cost_delta = float(cost_result.amount_usd)
+                        prev_actual = getattr(agent, "session_actual_cost_usd", None)
+                        agent.session_actual_cost_usd = (
+                            (prev_actual or 0.0) + _actual_cost_delta
+                        )
                     # Add MoA advisor cost (already priced per-advisor at each
                     # advisor's own model rate) on top of the aggregator cost.
                     if _moa_ref_cost is not None:
@@ -3161,6 +3168,7 @@ def run_conversation(
                                 cache_write_tokens=canonical_usage.cache_write_tokens,
                                 reasoning_tokens=canonical_usage.reasoning_tokens,
                                 estimated_cost_usd=_cost_delta,
+                                actual_cost_usd=_actual_cost_delta,
                                 cost_status=cost_result.status,
                                 cost_source=cost_result.source,
                                 billing_provider=agent.provider,

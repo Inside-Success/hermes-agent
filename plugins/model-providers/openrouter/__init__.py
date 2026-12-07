@@ -158,7 +158,7 @@ class OpenRouterProfile(ProviderProfile):
         ``x-grok-conv-id`` header so that xAI's prompt cache stays pinned to
         the same backend server across turns.
         """
-        extra_body: dict[str, Any] = {}
+        extra_body: dict[str, Any] = {"usage": {"include": True}}
         top_level: dict[str, Any] = {}
         extra_headers: dict[str, Any] = {}
         if supports_reasoning:
