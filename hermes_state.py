@@ -5005,6 +5005,7 @@ class SessionDB:
         billing_mode: Optional[str] = None,
         api_call_count: int = 0,
         absolute: bool = False,
+        clear_actual_cost: bool = False,
     ) -> None:
         """Update token counters and backfill model if not already set.
 
@@ -5029,6 +5030,7 @@ class SessionDB:
                    reasoning_tokens = ?,
                    estimated_cost_usd = COALESCE(?, 0),
                    actual_cost_usd = CASE
+                       WHEN ? THEN NULL
                        WHEN ? IS NULL THEN actual_cost_usd
                        ELSE ?
                    END,
@@ -5050,10 +5052,17 @@ class SessionDB:
                    reasoning_tokens = reasoning_tokens + ?,
                    estimated_cost_usd = COALESCE(estimated_cost_usd, 0) + COALESCE(?, 0),
                    actual_cost_usd = CASE
+                       WHEN ? THEN NULL
                        WHEN ? IS NULL THEN actual_cost_usd
+                       WHEN COALESCE(api_call_count, 0) > 0 AND actual_cost_usd IS NULL THEN NULL
                        ELSE COALESCE(actual_cost_usd, 0) + ?
                    END,
-                   cost_status = COALESCE(?, cost_status),
+                   cost_status = CASE
+                       WHEN ? THEN COALESCE(?, cost_status)
+                       WHEN COALESCE(api_call_count, 0) > 0 AND actual_cost_usd IS NULL AND ? = 'actual'
+                           THEN COALESCE(cost_status, 'estimated')
+                       ELSE COALESCE(?, cost_status)
+                   END,
                    cost_source = COALESCE(?, cost_source),
                    pricing_version = COALESCE(?, pricing_version),
                    billing_provider = COALESCE(billing_provider, ?),
@@ -5067,25 +5076,52 @@ class SessionDB:
             or cache_write_tokens or reasoning_tokens or api_call_count
             or estimated_cost_usd or actual_cost_usd
         )
-        params = (
-            input_tokens,
-            output_tokens,
-            cache_read_tokens,
-            cache_write_tokens,
-            reasoning_tokens,
-            estimated_cost_usd,
-            actual_cost_usd,
-            actual_cost_usd,
-            cost_status,
-            cost_source,
-            pricing_version,
-            billing_provider if has_accounted_usage else None,
-            billing_base_url if has_accounted_usage else None,
-            billing_mode if has_accounted_usage else None,
-            model if has_accounted_usage else None,
-            api_call_count,
-            session_id,
-        )
+        clear_flag = 1 if clear_actual_cost else 0
+        if absolute:
+            params = (
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                reasoning_tokens,
+                estimated_cost_usd,
+                clear_flag,
+                actual_cost_usd,
+                actual_cost_usd,
+                cost_status,
+                cost_source,
+                pricing_version,
+                billing_provider if has_accounted_usage else None,
+                billing_base_url if has_accounted_usage else None,
+                billing_mode if has_accounted_usage else None,
+                model if has_accounted_usage else None,
+                api_call_count,
+                session_id,
+            )
+        else:
+            params = (
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                reasoning_tokens,
+                estimated_cost_usd,
+                clear_flag,
+                actual_cost_usd,
+                actual_cost_usd,
+                clear_flag,
+                cost_status,
+                cost_status,
+                cost_status,
+                cost_source,
+                pricing_version,
+                billing_provider if has_accounted_usage else None,
+                billing_base_url if has_accounted_usage else None,
+                billing_mode if has_accounted_usage else None,
+                model if has_accounted_usage else None,
+                api_call_count,
+                session_id,
+            )
         # Per-model usage attribution.  ``update_token_counts`` is the single
         # chokepoint every per-API-call delta flows through (CLI, gateway, cron,
         # delegated runs — see conversation_loop / codex_runtime), and each call
