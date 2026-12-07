@@ -677,18 +677,144 @@ def test_estimate_usage_cost_prefers_exact_provider_cost():
     assert result.amount_usd == Decimal("0.004215")
 
 
-def test_gpt6_family_official_fallback_pricing():
-    for model_id, exp_in, exp_out in (
-        ("gpt-6-luna", 0.10, 0.50),
-        ("gpt-6-luna-pro", 0.10, 0.50),
-        ("gpt-6.1-terra", 1.00, 5.00),
-        ("gpt-6.1-sol", 2.00, 10.00),
-        ("gpt-6.2-sol", 2.00, 10.00),
-        ("gpt-6.2-astra", 8.00, 40.00),
-    ):
-        entry = get_pricing_entry(model_id, provider="openai")
-        assert entry is not None, model_id
-        assert float(entry.input_cost_per_million) == exp_in
-        assert float(entry.output_cost_per_million) == exp_out
-        assert entry.cache_read_cost_per_million is not None
-        assert entry.cache_write_cost_per_million is not None
+def test_official_docs_pricing_invariants_and_openrouter_fallback(monkeypatch):
+    from agent import usage_pricing as up
+
+    # Behavioral invariant (no brittle catalog-price snapshots): every official
+    # docs entry must define valid non-negative rates and resolve via OpenRouter
+    # fallback whenever OpenRouter metadata lookup returns None.
+    monkeypatch.setattr(up, "fetch_model_metadata", lambda *a, **k: {})
+    monkeypatch.setattr(up, "fetch_endpoint_model_metadata", lambda *a, **k: {})
+
+    assert len(up._OFFICIAL_DOCS_PRICING) > 0
+    checked_openrouter = 0
+    for (vendor, model_id), entry in up._OFFICIAL_DOCS_PRICING.items():
+        assert entry.input_cost_per_million is not None and entry.input_cost_per_million >= 0
+        assert entry.output_cost_per_million is not None and entry.output_cost_per_million >= 0
+        assert entry.source == "official_docs_snapshot"
+        if vendor == "openai":
+            resolved = get_pricing_entry(
+                f"{vendor}/{model_id}",
+                provider="openrouter",
+                base_url="https://openrouter.ai/api/v1",
+            )
+            assert resolved is not None
+            assert resolved.input_cost_per_million == entry.input_cost_per_million
+            assert resolved.output_cost_per_million == entry.output_cost_per_million
+            checked_openrouter += 1
+    assert checked_openrouter >= 1
+
+
+def test_session_db_actual_cost_persistence_and_mixed_session_clears_partial(tmp_path):
+    from hermes_state import SessionDB
+
+    db = SessionDB(db_path=tmp_path / "state.db")
+    try:
+        # Pure actual session accumulates exact provider cost across calls.
+        db.update_token_counts(
+            "sess-pure-actual",
+            input_tokens=100,
+            output_tokens=20,
+            estimated_cost_usd=0.002,
+            actual_cost_usd=0.002,
+            cost_status="actual",
+            cost_source="provider_cost_api",
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=1,
+        )
+        db.update_token_counts(
+            "sess-pure-actual",
+            input_tokens=200,
+            output_tokens=30,
+            estimated_cost_usd=0.003,
+            actual_cost_usd=0.003,
+            cost_status="actual",
+            cost_source="provider_cost_api",
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=1,
+        )
+        row = db._conn.execute(
+            "SELECT estimated_cost_usd, actual_cost_usd, cost_status, cost_source "
+            "FROM sessions WHERE id = ?",
+            ("sess-pure-actual",),
+        ).fetchone()
+        assert abs(row["actual_cost_usd"] - 0.005) < 1e-12
+        assert abs(row["estimated_cost_usd"] - 0.005) < 1e-12
+        assert row["cost_status"] == "actual"
+
+        # Mixed actual -> estimated session clears partial actual_cost_usd so
+        # COALESCE(actual_cost_usd, estimated_cost_usd) returns the full total.
+        db.update_token_counts(
+            "sess-mixed-a2e",
+            input_tokens=100,
+            output_tokens=20,
+            estimated_cost_usd=0.02,
+            actual_cost_usd=0.02,
+            cost_status="actual",
+            cost_source="provider_cost_api",
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=1,
+        )
+        db.update_token_counts(
+            "sess-mixed-a2e",
+            input_tokens=500,
+            output_tokens=100,
+            estimated_cost_usd=0.05,
+            actual_cost_usd=None,
+            clear_actual_cost=True,
+            cost_status="estimated",
+            cost_source="official_docs_snapshot",
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=1,
+        )
+        row_a2e = db._conn.execute(
+            "SELECT estimated_cost_usd, actual_cost_usd, cost_status, "
+            "COALESCE(actual_cost_usd, estimated_cost_usd) AS effective_cost "
+            "FROM sessions WHERE id = ?",
+            ("sess-mixed-a2e",),
+        ).fetchone()
+        assert row_a2e["actual_cost_usd"] is None
+        assert abs(row_a2e["effective_cost"] - 0.07) < 1e-12
+        assert row_a2e["cost_status"] == "estimated"
+
+        # Mixed estimated -> actual session (e.g. across resume) also refuses
+        # to write a partial actual_cost_usd when earlier calls lacked actual cost.
+        db.update_token_counts(
+            "sess-mixed-e2a",
+            input_tokens=500,
+            output_tokens=100,
+            estimated_cost_usd=0.05,
+            actual_cost_usd=None,
+            cost_status="estimated",
+            cost_source="official_docs_snapshot",
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=1,
+        )
+        db.update_token_counts(
+            "sess-mixed-e2a",
+            input_tokens=100,
+            output_tokens=20,
+            estimated_cost_usd=0.02,
+            actual_cost_usd=0.02,
+            cost_status="actual",
+            cost_source="provider_cost_api",
+            billing_provider="openrouter",
+            model="openai/gpt-6-luna",
+            api_call_count=1,
+        )
+        row_e2a = db._conn.execute(
+            "SELECT estimated_cost_usd, actual_cost_usd, cost_status, "
+            "COALESCE(actual_cost_usd, estimated_cost_usd) AS effective_cost "
+            "FROM sessions WHERE id = ?",
+            ("sess-mixed-e2a",),
+        ).fetchone()
+        assert row_e2a["actual_cost_usd"] is None
+        assert abs(row_e2a["effective_cost"] - 0.07) < 1e-12
+        assert row_e2a["cost_status"] == "estimated"
+    finally:
+        db.close()

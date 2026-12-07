@@ -3114,13 +3114,27 @@ def run_conversation(
                     )
                     if cost_result.amount_usd is not None:
                         agent.session_estimated_cost_usd += float(cost_result.amount_usd)
+                    _call_is_actual = (
+                        cost_result.status == "actual"
+                        and cost_result.amount_usd is not None
+                        and _moa_ref_cost is None
+                    )
                     _actual_cost_delta: Optional[float] = None
-                    if cost_result.status == "actual" and cost_result.amount_usd is not None:
+                    _clear_actual_cost = False
+                    if _call_is_actual and not getattr(agent, "_session_has_non_actual_cost", False):
                         _actual_cost_delta = float(cost_result.amount_usd)
                         prev_actual = getattr(agent, "session_actual_cost_usd", None)
                         agent.session_actual_cost_usd = (
                             (prev_actual or 0.0) + _actual_cost_delta
                         )
+                    else:
+                        # A mixed session (any non-actual or MoA-estimated call)
+                        # must not keep a partial actual_cost_usd that downstream
+                        # COALESCE(actual_cost_usd, estimated_cost_usd) queries
+                        # would mistake for the complete session spend.
+                        agent._session_has_non_actual_cost = True
+                        agent.session_actual_cost_usd = None
+                        _clear_actual_cost = True
                     # Add MoA advisor cost (already priced per-advisor at each
                     # advisor's own model rate) on top of the aggregator cost.
                     if _moa_ref_cost is not None:
@@ -3128,7 +3142,12 @@ def run_conversation(
                             agent.session_estimated_cost_usd += float(_moa_ref_cost)
                         except (TypeError, ValueError):  # pragma: no cover - defensive
                             pass
-                    agent.session_cost_status = cost_result.status
+                    _effective_cost_status = (
+                        "estimated"
+                        if _clear_actual_cost and cost_result.status == "actual"
+                        else cost_result.status
+                    )
+                    agent.session_cost_status = _effective_cost_status
                     agent.session_cost_source = cost_result.source
 
                     # Persist token counts to session DB for /insights.
@@ -3169,7 +3188,8 @@ def run_conversation(
                                 reasoning_tokens=canonical_usage.reasoning_tokens,
                                 estimated_cost_usd=_cost_delta,
                                 actual_cost_usd=_actual_cost_delta,
-                                cost_status=cost_result.status,
+                                clear_actual_cost=_clear_actual_cost,
+                                cost_status=_effective_cost_status,
                                 cost_source=cost_result.source,
                                 billing_provider=agent.provider,
                                 billing_base_url=agent.base_url,

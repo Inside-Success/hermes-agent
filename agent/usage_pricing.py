@@ -1161,7 +1161,7 @@ def _pricing_entry_from_metadata(
     source_url: str,
     pricing_version: str,
 ) -> Optional[PricingEntry]:
-    if model_id not in metadata:
+    if not metadata or model_id not in metadata:
         return None
     pricing = metadata[model_id].get("pricing") or {}
     prompt = _to_decimal(pricing.get("prompt"))
