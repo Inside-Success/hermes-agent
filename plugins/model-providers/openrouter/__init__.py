@@ -1,6 +1,9 @@
 """OpenRouter provider profile."""
 
 import logging
+import math
+from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from agent.portal_tags import get_affinity_scope, get_conversation_context
@@ -124,6 +127,19 @@ class OpenRouterProfile(ProviderProfile):
         if result is not None:
             _CACHE = result
         return result
+
+    def get_usage_cost(self, model: str, usage: Any) -> Any | None:
+        """The billed cost OpenRouter reports in ``usage.cost`` (credits, 1 credit = 1 USD) as an
+        ``actual`` CostResult; None (price-table estimate) when it is missing or malformed."""
+        from agent.usage_pricing import CostResult, format_cost_label
+        raw = getattr(usage, "raw_usage", None)
+        cost = raw.get("cost") if isinstance(raw, dict) else None
+        if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost < 0:
+            return None
+        amount = Decimal(str(cost))
+        return CostResult(amount_usd=amount, status="actual", source="provider_cost_api",
+                          label=format_cost_label(amount), fetched_at=datetime.now(UTC),
+                          pricing_version="openrouter-usage-cost")
 
     def build_extra_body(self, *, session_id: str | None = None, **context: Any) -> dict[str, Any]:
         body: dict[str, Any] = {}

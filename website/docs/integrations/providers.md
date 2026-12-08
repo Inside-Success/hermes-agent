@@ -1753,6 +1753,10 @@ openrouter:
 - `profile` sends OpenRouter one `session_id` (`hermes-<profile>`) for every session of the profile. OpenRouter keys prompt caching and sticky routing on that id, so a new session reads the cached system prompt instead of writing it again. Calls without a session (auxiliary tasks) keep their default key.
 - `profile` also leaves the Slack thread id out of the system prompt, so every thread in the profile renders the same prompt prefix. The thread id still reaches the model: it rides the user message as a `[Slack thread: <ts> in channel <id>]` note.
 
+## OpenRouter Billed Cost
+
+OpenRouter returns the billed cost of every call in `usage.cost`. Hermes records that figure as the call's actual cost (`cost_status: actual`, `cost_source: provider_cost_api`): the session row's `actual_cost_usd` adds it, and `estimated_cost_usd` carries the same figure. A call without a valid `usage.cost` falls back to the price-table estimate and adds nothing to `actual_cost_usd`. A mixture-of-agents turn records no actual cost, because its total mixes in advisor estimates.
+
 ## Fallback Providers
 
 Configure a chain of backup providers Hermes tries in order when the primary model fails (rate limits, server errors, auth failures). The canonical format is a top-level `fallback_providers:` list:

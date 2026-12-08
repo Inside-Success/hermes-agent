@@ -341,6 +341,8 @@ def record_response_usage(
                 cache_write_tokens=canonical_usage.cache_write_tokens,
                 reasoning_tokens=canonical_usage.reasoning_tokens,
                 estimated_cost_usd=_cost_delta,
+                # A provider-billed figure is the invoice; an MoA sum mixes in advisor estimates.
+                actual_cost_usd=_cost_delta if cost_result.status == "actual" and _moa_ref_cost is None else None,
                 cost_status=cost_result.status,
                 cost_source=cost_result.source,
                 billing_provider=agent.provider,
