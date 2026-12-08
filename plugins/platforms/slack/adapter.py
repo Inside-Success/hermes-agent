@@ -1029,7 +1029,7 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
     # Watchdog: poll interval; reconnect after N ping_intervals of silence (Slack pings idle
     # sockets, so silence = wedged transport); grace after (re)connect for the first ping/pong.
     _socket_watchdog_interval_s = 15.0
-    _socket_ping_stale_factor = 4
+    _socket_ping_stale_factor = 2
     _socket_first_ping_grace_s = 60.0
 
     def __init__(self, config: PlatformConfig):
@@ -1303,26 +1303,12 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
             return False
         return (time.time() - last) > (ping_interval * self._socket_ping_stale_factor)
 
-    async def _restart_socket_mode(self, reason: str) -> None:
-        """Reconnect Socket Mode without rebuilding adapter state."""
-        if not self._running:
-            return
-        async with self._socket_reconnect_lock:
-            if not self._running or not self._app or not self._app_token:
-                return
-            logger.warning("[Slack] Socket Mode unhealthy (%s); reconnecting", reason)
-            await self._stop_socket_mode_handler()
-            try:
-                self._start_socket_mode_handler()
-            except Exception as exc:  # pragma: no cover - defensive logging
-                logger.error("[Slack] Socket Mode reconnect failed: %s", exc, exc_info=True)
-
     async def _socket_watchdog_loop(self) -> None:
         """Monitor Socket Mode and reconnect if the task/transport dies.
         Broad except so a transient probe/restart bug can't kill self-healing."""
         while self._running:
             try:
-                await asyncio.sleep(self._socket_watchdog_interval_s)
+                await asyncio.sleep(self._reconnect_policy().jittered(self._socket_watchdog_interval_s))
                 if not self._running:
                     break
                 task = self._socket_mode_task
@@ -1338,6 +1324,8 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
                 elif self._socket_ping_pong_stale():
                     # is_connected() can lie on a closed session; staleness catches the zombie.
                     await self._restart_socket_mode("ping/pong stale")
+                else:
+                    self._reconnect_policy().healthy()
             except asyncio.CancelledError:
                 raise
             except Exception:  # pragma: no cover - defensive logging
