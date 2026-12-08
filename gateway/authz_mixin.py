@@ -766,8 +766,9 @@ class GatewayAuthorizationMixin:
         # ``allow_bots`` → none) bypass the human allowlist (#4466). Checked here, before the no-user-id
         # guard: Slack Workflow Builder posts arrive as subtype=bot_message with user=None. The YAML rung
         # is what a secondary profile has: its config is never bridged into the process env. No entry
-        # (plugin not loaded) = no bypass: fails closed.
-        if getattr(source, "is_bot", False):
+        # (plugin not loaded) = no bypass: fails closed. Slack: sender-less only — an app posting as a
+        # person (user token: ``user`` + ``app_id``) carries their id; they must pass the human allowlist.
+        if getattr(source, "is_bot", False) and not (source.platform == Platform.SLACK and source.user_id):
             # Idempotent: the env name lives on the plugin's entry, so a runner that never ran the
             # config passes (which discover) must still see it rather than silently deny.
             with contextlib.suppress(Exception):

@@ -53,6 +53,7 @@ from gateway.platforms.helpers import (
     MessageDeduplicator, clarify_text_with_choices, inline_document_text, skipped_attachment_notice)
 from plugins.platforms.slack.adapter_config_readers import (
     _extra_or_env_channel_set_getter, _extra_or_env_flag_getter)
+from plugins.platforms.slack.adapter_automation_ingress import automation_admitted
 from gateway.platforms.base import (
     gateway_trust_env, BasePlatformAdapter, ExecApprovalPrompt,
     SendResult, SUPPORTED_DOCUMENT_TYPES, SUPPORTED_VIDEO_TYPES, _TEXT_INJECT_EXTENSIONS,
@@ -2838,13 +2839,7 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
     def _slack_api_human_users(self) -> frozenset:
         """User IDs whose Web-API posts count as human (``extra.api_human_users`` /
         ``SLACK_API_HUMAN_USERS``): ``xoxp-`` posts carry ``app_id`` and no ``client_msg_id`` so
-        look like bots. Users only — an app-id allowlist would admit the app's own posts.
-
-        A message posted with a *user* token (``xoxp-``) is authored by a real person, but Slack still
-        stamps it with the posting ``app_id`` and it carries no ``client_msg_id`` — exactly the #35777
-        app/bot signature in ``_event_declares_bot_sender``. Operators running their own front-end
-        (dashboard, mobile shell) allowlist those *users* via ``platforms.slack.extra.api_human_users``
-        (``SLACK_API_HUMAN_USERS`` fallback) instead of ``allow_bots: all``.
+        look like bots (#35777). Users only — an app-id allowlist would admit the app's own posts.
         """
         cached = getattr(self, "_api_human_users_cache", None)
         if cached is None:
@@ -4516,8 +4511,8 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
         if not sender_is_bot:
             return False
         allow_bots = self._slack_allow_bots()
-        if allow_bots == "none":
-            return True
+        if allow_bots == "none" or not automation_admitted(self.config.extra, event):
+            return True  # allowed_automations: *which* apps may; allow_bots: *when* (mentions still applies)
         if allow_bots == "mentions":
             # Mentions may live only in Block Kit, not the flat text.
             # See #52387.
@@ -7037,6 +7032,7 @@ _YAML_BRIDGE = (  # (yaml key, env var, kind) for apply_yaml_bridge
     ("require_mention_channels", "SLACK_REQUIRE_MENTION_CHANNELS", "csv"),
     ("reaction_triggers", "SLACK_REACTION_TRIGGERS", "csv"), ("reaction_trigger_target", "SLACK_REACTION_TRIGGER_TARGET", "str"),
     ("allowed_channels", "SLACK_ALLOWED_CHANNELS", "csv"), ("ignored_channels", "SLACK_IGNORED_CHANNELS", "csv"),
+    ("allowed_automations", "SLACK_ALLOWED_AUTOMATIONS", "csv"),
 )
 
 
