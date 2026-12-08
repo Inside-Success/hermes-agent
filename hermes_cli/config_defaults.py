@@ -687,13 +687,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # oneshot, webhook, kanban, api_server, tool, batch, curator); falsy ("off", null, ...) disables caching.
     # route_ttl_ceilings {<provider>: "5m"|"1h"} overrides a profile's prompt_cache_max_ttl.
     "prompt_caching": {"cache_ttl": "auto", "route_ttl_ceilings": {}},
-    # OpenRouter settings. response_cache: X-OpenRouter-Cache header — identical requests return
-    # cached responses at zero billing; independent of Anthropic prompt caching. response_cache_ttl:
-    # seconds (1-86400), only used when response_cache is on. min_coding_score (0.0-1.0):
-    # pareto-code router knob, applied only when model.model is "openrouter/pareto-code"; higher =
-    # stronger/pricier coders, 0.65 = mid-tier, "" = let OpenRouter pick the strongest. Docs:
-    # openrouter.ai/docs/guides/routing/routers/pareto-router
-    "openrouter": {"response_cache": True, "response_cache_ttl": 300, "min_coding_score": 0.65},
+    # OpenRouter. response_cache: X-OpenRouter-Cache header, identical requests return cached responses
+    # at zero billing (independent of Anthropic prompt caching). response_cache_ttl: seconds (1-86400),
+    # only with response_cache on. min_coding_score (0.0-1.0): pareto-code router knob, applied only when
+    # model.model is "openrouter/pareto-code"; higher = stronger/pricier coders, 0.65 = mid-tier, "" =
+    # strongest (openrouter.ai/docs/guides/routing/routers/pareto-router). prompt_cache_session:
+    # "session" | "profile" (one cache key for all of a profile's sessions; integrations/providers.md).
+    "openrouter": {"response_cache": True, "response_cache_ttl": 300, "min_coding_score": 0.65, "prompt_cache_session": "session"},
     "bedrock": {  # AWS Bedrock; only used when model.provider is "bedrock".
         "region": "",  # empty = AWS_REGION env var → us-east-1
         "discovery": {

@@ -306,3 +306,21 @@ def resolve_prompt_cache_scope_safe(agent: Any) -> Optional[str]:
     except Exception:
         logger.debug("prompt-cache scope resolution failed", exc_info=True)
         return None
+
+
+def profile_shares_prompt_cache() -> bool:
+    """True when this profile shares one provider prompt cache across its sessions.
+
+    Opt-in via ``openrouter.prompt_cache_session: profile`` (default ``session`` keeps per-session
+    behaviour). Read through the scoped config loader, so each multiplexed profile sees its own
+    setting. Never raises: a config read failure means "not shared".
+    """
+    try:
+        from hermes_cli.config import load_config_readonly
+        section = load_config_readonly().get("openrouter")
+    except Exception:
+        logger.debug("openrouter.prompt_cache_session read failed", exc_info=True)
+        return False
+    if not isinstance(section, dict):
+        return False
+    return str(section.get("prompt_cache_session") or "").strip().lower() == "profile"

@@ -21,7 +21,7 @@ from gateway.platforms.base import BasePlatformAdapter
 from gateway.platforms.event import MessageEvent
 from gateway.session import (
     SessionSource, _session_key_namespace, build_channel_continuity_note,
-    build_session_context,
+    build_session_context, slack_thread_sidecar_note,
 )
 from gateway.session_transcript import TranscriptReadError
 from gateway.turn_context import TurnContext
@@ -846,6 +846,8 @@ class GatewayTurnPrepareMixin:
         # Per-turn notes ride the user message via the api_content sidecar, NOT context_prompt
         # (appending to the ephemeral system prompt forced a full agent rebuild).
         turn_sidecar_notes: list[str] = []
+        if _thread_note := slack_thread_sidecar_note(source):
+            turn_sidecar_notes.append(_thread_note)
         if _was_auto_reset:
             await self._hmwa_deliver_auto_reset_notice(session_entry, source, turn_sidecar_notes)
 

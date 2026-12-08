@@ -225,6 +225,21 @@ def _should_redact_pii(platform: Platform, enabled: bool) -> bool:
         return False
 
 
+def _slack_thread_rides_user_message(source: "SessionSource") -> bool:
+    """True when a Slack thread id stays out of the system prompt (profile-shared prompt cache)."""
+    if source.platform != Platform.SLACK or not source.thread_id:
+        return False
+    from agent.prompt_cache_scope import profile_shares_prompt_cache
+    return profile_shares_prompt_cache()
+
+
+def slack_thread_sidecar_note(source: "SessionSource") -> Optional[str]:
+    """Per-turn note carrying the Slack thread id the system prompt left out, else None."""
+    if not _slack_thread_rides_user_message(source):
+        return None
+    return f"[Slack thread: {source.thread_id} in channel {source.chat_id}]"
+
+
 def _slack_tools_loaded() -> bool:
     """True iff the agent will actually have Slack tools this session.
 
@@ -417,6 +432,10 @@ def build_session_context_prompt(context: SessionContext, *, redact_pii: bool = 
             user = src.user_name or (_hash_sender_id(src.user_id) if src.user_id else "user")
             chat = src.chat_name or _chat_label(src.chat_id)
             desc = SessionSource._describe(src.chat_type, user, chat)
+        elif _slack_thread_rides_user_message(src):
+            # A new thread id per conversation would change the prompt before the user message and
+            # defeat a profile-shared provider cache; slack_thread_sidecar_note carries it instead.
+            desc = desc.removesuffix(f", thread: {src.thread_id}")
         lines.append(f"**Source:** {platform_name} ({_format_untrusted_prompt_value(desc)})")
 
     if src.chat_topic:

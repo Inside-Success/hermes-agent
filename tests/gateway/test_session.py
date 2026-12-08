@@ -107,6 +107,43 @@ class TestBuildSessionContextPrompt:
 
 
 
+    @staticmethod
+    def _slack_prompt(thread_id, cache_mode):
+        """Render the Slack session prompt with ``openrouter.prompt_cache_session`` set."""
+        import gateway.session as _gs
+
+        config = GatewayConfig(platforms={Platform.SLACK: PlatformConfig(enabled=True, token="xoxb-fake")})
+        source = SessionSource(
+            platform=Platform.SLACK, chat_id="C0000000001", chat_name="general",
+            chat_type="group", user_name="alice", thread_id=thread_id,
+        )
+        cfg = {"openrouter": {"prompt_cache_session": cache_mode}}
+        with patch("hermes_cli.config.load_config_readonly", return_value=cfg), \
+                patch.object(_gs, "_slack_tools_loaded", return_value=True):
+            prompt = build_session_context_prompt(build_session_context(source, config))
+            note = _gs.slack_thread_sidecar_note(source)
+        return prompt, note
+
+    def test_slack_thread_id_left_out_of_prompt_when_profile_shares_cache(self):
+        """Under ``prompt_cache_session: profile`` every Slack thread renders the same system
+        prompt, so new conversations reuse the provider prompt cache; the thread id rides the
+        user message as a sidecar note instead. Replaces old fork patch (PR #17 in 8e4437498)."""
+        p1, n1 = self._slack_prompt("1700000000.000100", "profile")
+        p2, n2 = self._slack_prompt("1700000000.000200", "profile")
+        assert p1 == p2
+        assert "1700000000.000100" not in p1
+        assert n1 == "[Slack thread: 1700000000.000100 in channel C0000000001]"
+        assert n2 == "[Slack thread: 1700000000.000200 in channel C0000000001]"
+
+    def test_slack_thread_id_kept_in_prompt_by_default(self):
+        """The default ``session`` mode keeps upstream behaviour: thread in prompt, no note."""
+        prompt, note = self._slack_prompt("1700000000.000100", "session")
+        assert "thread: 1700000000.000100" in prompt
+        assert note is None
+        _, top_level_note = self._slack_prompt(None, "profile")
+        assert top_level_note is None
+
+
     def test_slack_tools_loaded_scope_failure_fails_closed(self, monkeypatch):
         """A bound scope whose SLACK_BOT_TOKEN read fails must fail closed --
         never borrow the ambient env token (another profile's). Pre-fix the

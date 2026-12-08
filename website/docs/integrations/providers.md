@@ -1740,6 +1740,18 @@ Notes:
 - See OpenRouter's [Pareto Router docs](https://openrouter.ai/docs/guides/routing/routers/pareto-router) for the full router behavior.
 - To use the Pareto Code router for a specific **auxiliary task** (compression, vision, etc.) instead of the main agent, set `extra_body.plugins` under that task — see [Auxiliary Models → OpenRouter routing & Pareto Code for auxiliary tasks](../user-guide/configuration.md#openrouter-routing--pareto-code-for-auxiliary-tasks).
 
+## Sharing One Prompt Cache Per Profile
+
+A gateway profile that answers many short conversations (for example one per Slack thread) can let every conversation reuse the same cached system prompt:
+
+```yaml
+openrouter:
+  prompt_cache_session: profile   # default: session
+```
+
+- `session` (default) keeps per-session behavior.
+- `profile` leaves the Slack thread id out of the system prompt, so every thread in the profile renders the same prompt prefix. The thread id still reaches the model: it rides the user message as a `[Slack thread: <ts> in channel <id>]` note.
+
 ## Fallback Providers
 
 Configure a chain of backup providers Hermes tries in order when the primary model fails (rate limits, server errors, auth failures). The canonical format is a top-level `fallback_providers:` list:
