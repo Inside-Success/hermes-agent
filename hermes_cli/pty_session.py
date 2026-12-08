@@ -536,6 +536,22 @@ class PtySessionRegistry:
                     await _close_ws(ws, WS_CLOSE_SUPERSEDED)
                     await session.close()
 
+    async def close(self, key: str) -> bool:
+        """Close one session by its canonical key; ``False`` when nothing is held under it.
+
+        A controller that drove a turn to completion uses this to end the keep-alive child
+        instead of leaving it to the TTL reaper (the hosted TUI refuses /quit and Ctrl-C/D).
+        """
+        async with self._spawn_lock:
+            session = self._sessions.pop(key, None)
+        if session is None:
+            return False
+        ws = session._ws
+        session.detach(ws)
+        await _close_ws(ws, WS_CLOSE_SUPERSEDED)
+        await session.close()
+        return True
+
     async def close_orphaned_sessions(
         self, resume: Optional[str], *, keep_key: str, holder_pid: Optional[int] = None,
     ) -> None:

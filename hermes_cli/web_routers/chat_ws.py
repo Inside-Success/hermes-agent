@@ -490,6 +490,18 @@ async def _pty_channel_marker_state(
     return active_session_file, marker_preexisting, resume
 
 
+@router.delete("/api/pty/sessions/{attach}")
+async def close_pty_session(attach: str, profile: Optional[str] = None, resume: Optional[str] = None) -> dict[str, bool]:
+    """End a keep-alive PTY by the attach token (plus profile/resume) its socket connected with.
+
+    The key is composed exactly as ``pty_ws`` composes it, so a token can only reach the
+    session opened under the same profile. Pass a resume target in its canonical id form.
+    """
+    from hermes_cli.web_server_chat import PTY_REGISTRY
+    key = f"{attach}\0{profile or ''}\0{resume or ''}" if (resume or profile) else attach
+    return {"closed": await PTY_REGISTRY.close(key)}
+
+
 @router.websocket("/api/pty")
 async def pty_ws(ws: WebSocket) -> None:
     from hermes_cli.web_server_chat import PTY_REGISTRY, PtyBridge, PtyUnavailableError, _PTY_BRIDGE_AVAILABLE, _RESIZE_RE

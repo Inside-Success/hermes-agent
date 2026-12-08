@@ -376,3 +376,49 @@ async def test_fresh_start_pops_stale_marker_and_reregisters_child_path(
     assert markers["CHANFRESH"] is stale_path
     await web_server.PTY_REGISTRY.close_all()
     assert markers == {}
+
+
+@pytest.mark.asyncio
+async def test_controller_can_close_a_keepalive_session_by_token(pty_keepalive_harness):
+    """A controller that drove a turn to completion ends its keep-alive child by attach token
+    instead of leaving it to the TTL reaper (the hosted TUI refuses /quit and Ctrl-C/Ctrl-D)."""
+    from starlette.testclient import TestClient
+
+    client = TestClient(web_server.app)
+    headers = {web_server._SESSION_HEADER_NAME: web_server._SESSION_TOKEN}
+    with client.websocket_connect("/api/pty?attach=TOKC&profile=alpha&fresh=1") as ws:
+        ws.send_bytes(b"hi")
+    key = "TOKC\0alpha\0"
+    session = web_server.PTY_REGISTRY._sessions[key]
+    assert session.alive and not session.attached
+
+    response = client.delete("/api/pty/sessions/TOKC", params={"profile": "alpha"}, headers=headers)
+    assert response.status_code == 200 and response.json() == {"closed": True}
+    assert key not in web_server.PTY_REGISTRY._sessions
+    assert pty_keepalive_harness.bridges[0].alive is False
+
+    # Idempotent: a second close (or an unknown token) is a clean "nothing to do".
+    again = client.delete("/api/pty/sessions/TOKC", params={"profile": "alpha"}, headers=headers)
+    assert again.status_code == 200 and again.json() == {"closed": False}
+
+
+@pytest.mark.asyncio
+async def test_closing_by_token_never_reaches_another_profiles_session(pty_keepalive_harness):
+    from starlette.testclient import TestClient
+
+    client = TestClient(web_server.app)
+    headers = {web_server._SESSION_HEADER_NAME: web_server._SESSION_TOKEN}
+    with client.websocket_connect("/api/pty?attach=TOKD&profile=alpha&fresh=1"):
+        pass
+
+    response = client.delete("/api/pty/sessions/TOKD", params={"profile": "beta"}, headers=headers)
+    assert response.json() == {"closed": False}
+    assert "TOKD\0alpha\0" in web_server.PTY_REGISTRY._sessions
+    assert pty_keepalive_harness.bridges[0].alive is True
+
+
+def test_closing_a_pty_session_requires_the_dashboard_session_token(pty_keepalive_harness):
+    from starlette.testclient import TestClient
+
+    client = TestClient(web_server.app)
+    assert client.delete("/api/pty/sessions/TOKE", params={"profile": "alpha"}).status_code == 401
