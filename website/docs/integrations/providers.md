@@ -1750,7 +1750,8 @@ openrouter:
 ```
 
 - `session` (default) keeps per-session behavior.
-- `profile` leaves the Slack thread id out of the system prompt, so every thread in the profile renders the same prompt prefix. The thread id still reaches the model: it rides the user message as a `[Slack thread: <ts> in channel <id>]` note.
+- `profile` sends OpenRouter one `session_id` (`hermes-<profile>`) for every session of the profile. OpenRouter keys prompt caching and sticky routing on that id, so a new session reads the cached system prompt instead of writing it again. Calls without a session (auxiliary tasks) keep their default key.
+- `profile` also leaves the Slack thread id out of the system prompt, so every thread in the profile renders the same prompt prefix. The thread id still reaches the model: it rides the user message as a `[Slack thread: <ts> in channel <id>]` note.
 
 ## Fallback Providers
 

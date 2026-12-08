@@ -324,3 +324,9 @@ def profile_shares_prompt_cache() -> bool:
     if not isinstance(section, dict):
         return False
     return str(section.get("prompt_cache_session") or "").strip().lower() == "profile"
+
+
+def profile_prompt_cache_key() -> str:
+    """The ``hermes-<profile>`` key a profile-shared prompt cache sends for every session."""
+    from hermes_constants import get_hermes_home, profile_name_for_home
+    return f"hermes-{profile_name_for_home(get_hermes_home()) or 'default'}"

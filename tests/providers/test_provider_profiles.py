@@ -13,6 +13,34 @@ class TestOpenRouterProfile:
         assert first["session_id"] == "cron_job42"
         assert first["session_id"] == second["session_id"]
 
+    def test_profile_prompt_cache_session_shares_one_sticky_key(self, tmp_path, monkeypatch):
+        """``openrouter.prompt_cache_session: profile`` sends one ``hermes-<profile>`` key for every
+        session, so new sessions read the cached prompt instead of writing it again; calls without a
+        session_id stay unchanged. Replaces old fork commits 2fc10353a and 6c4c06557."""
+        from unittest.mock import patch
+
+        home = tmp_path / "profiles" / "ops-bot"
+        home.mkdir(parents=True)
+        monkeypatch.setenv("HERMES_HOME", str(home))
+        p = get_provider_profile("openrouter")
+        cfg = {"openrouter": {"prompt_cache_session": "profile"}}
+        with patch("hermes_cli.config.load_config_readonly", return_value=cfg):
+            first = p.build_extra_body(session_id="20261208_101500_aaaa")
+            second = p.build_extra_body(session_id="20261208_111500_bbbb")
+            sessionless = p.build_extra_body()
+        assert first["session_id"] == second["session_id"] == "hermes-ops-bot"
+        assert "session_id" not in sessionless
+
+    def test_session_prompt_cache_mode_keeps_per_session_key(self):
+        from unittest.mock import patch
+
+        p = get_provider_profile("openrouter")
+        cfg = {"openrouter": {"prompt_cache_session": "session"}}
+        with patch("hermes_cli.config.load_config_readonly", return_value=cfg):
+            body = p.build_extra_body(session_id="20261208_101500_aaaa")
+        assert body["session_id"] != "hermes-default"
+        assert not body["session_id"].startswith("hermes-")
+
     def test_pareto_min_coding_score_emitted_for_pareto_model(self):
         """min_coding_score → plugins block when model is openrouter/pareto-code."""
         p = get_provider_profile("openrouter")

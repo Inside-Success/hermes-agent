@@ -4,7 +4,9 @@ import logging
 from typing import Any
 
 from agent.portal_tags import get_affinity_scope, get_conversation_context
-from agent.prompt_cache_scope import GROK_AGGREGATOR_MODEL_PREFIXES, is_fork_cache_scope
+from agent.prompt_cache_scope import (
+    GROK_AGGREGATOR_MODEL_PREFIXES, is_fork_cache_scope, profile_prompt_cache_key, profile_shares_prompt_cache,
+)
 from agent.reasoning_effort import codex_supported_efforts
 from agent.transports.codex import _cache_scope_from_session_id
 from providers import register_provider
@@ -128,6 +130,11 @@ class OpenRouterProfile(ProviderProfile):
         # Top-level session_id is OpenRouter's sticky routing key (used directly,
         # not hashed from the opening messages; active from the first request).
         sticky_key = _sticky_key(session_id)
+        # OpenRouter keys its prompt cache on session_id, so a fresh id per session writes the whole
+        # system prompt again. ``prompt_cache_session: profile`` shares one key across the profile's
+        # sessions; calls without a session_id (auxiliary) keep the default key.
+        if session_id and profile_shares_prompt_cache():
+            sticky_key = profile_prompt_cache_key()
         if sticky_key:
             body["session_id"] = sticky_key
         prefs = context.get("provider_preferences")
